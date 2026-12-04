@@ -521,8 +521,8 @@ def greedy_cos_idf(
     else:
         masks = masks.expand(batch_size, -1, -1).contiguous().view_as(sim)
 
-    masks = masks.float().to(sim.device)
-    sim = sim * masks
+    # A padded position must never beat a real token with negative cosine similarity.
+    sim = sim.masked_fill(~masks.to(device=sim.device, dtype=torch.bool), -1.0)
 
     word_precision = sim.max(dim=2)[0]
     word_recall = sim.max(dim=1)[0]
