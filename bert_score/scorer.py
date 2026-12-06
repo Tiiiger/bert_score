@@ -232,8 +232,8 @@ class BERTScorer:
         if ref_group_boundaries is not None:
             max_preds = []
             for start, end in ref_group_boundaries:
-                max_preds.append(all_preds[start:end].max(dim=0)[0])
-            all_preds = torch.stack(max_preds, dim=0)
+                max_preds.append(all_preds[..., start:end, :].max(dim=-2)[0])
+            all_preds = torch.stack(max_preds, dim=-2)
 
         if self.rescale_with_baseline:
             all_preds = (all_preds - self.baseline_vals) / (1 - self.baseline_vals)
