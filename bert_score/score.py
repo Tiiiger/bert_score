@@ -34,6 +34,7 @@ def score(
     rescale_with_baseline=False,
     baseline_path=None,
     use_fast_tokenizer=False,
+    exclude_special_tokens=False,
 ):
     """
     BERTScore metric.
@@ -59,6 +60,7 @@ def score(
         - :param: `rescale_with_baseline` (bool): rescale bertscore with pre-computed baseline
         - :param: `baseline_path` (str): customized baseline file
         - :param: `use_fast_tokenizer` (bool): `use_fast` parameter passed to HF tokenizer
+        - :param: `exclude_special_tokens` (bool): exclude CLS and SEP from matching after encoding.
 
     Return:
         - :param: `(P, R, F)`: each is of shape (N); N = number of input
@@ -85,6 +87,8 @@ def score(
             ref_group_boundaries.append((count, count + len(ref_group)))
             count += len(ref_group)
 
+    if exclude_special_tokens and rescale_with_baseline:
+        raise ValueError("Rescaling is unsupported when excluding CLS and SEP")
     if rescale_with_baseline:
         assert lang is not None, "Need to specify Language when rescaling with baseline"
 
@@ -129,6 +133,7 @@ def score(
         verbose=verbose,
         device=device,
         batch_size=batch_size,
+        exclude_special_tokens=exclude_special_tokens,
         all_layers=all_layers,
     ).cpu()
 
@@ -182,6 +187,7 @@ def score(
                     rescale_with_baseline,
                     use_custom_baseline=use_custom_baseline,
                     use_fast_tokenizer=use_fast_tokenizer,
+                    exclude_special_tokens=exclude_special_tokens,
                 ),
             ]
         )

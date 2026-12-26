@@ -80,6 +80,10 @@ def main():
         help="candidate (system outputs) file path or a string",
     )
 
+    parser.add_argument(
+        "--exclude_special_tokens", action="store_true",
+        help="Exclude CLS and SEP from matching after encoding",
+    )
     args = parser.parse_args()
 
     if os.path.isfile(args.cand):
@@ -116,6 +120,7 @@ def main():
         rescale_with_baseline=args.rescale_with_baseline,
         baseline_path=args.baseline_path,
         use_fast_tokenizer=args.use_fast_tokenizer,
+        exclude_special_tokens=args.exclude_special_tokens,
     )
     avg_scores = [s.mean(dim=0) for s in all_preds]
     P = avg_scores[0].cpu().item()

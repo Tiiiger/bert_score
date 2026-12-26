@@ -36,6 +36,7 @@ class BERTScorer:
         rescale_with_baseline=False,
         baseline_path=None,
         use_fast_tokenizer=False,
+        exclude_special_tokens=False,
     ):
         """
         Args:
@@ -58,12 +59,15 @@ class BERTScorer:
             - :param: `rescale_with_baseline` (bool): rescale bertscore with pre-computed baseline
             - :param: `baseline_path` (str): customized baseline file
             - :param: `use_fast_tokenizer` (bool): `use_fast` parameter passed to HF tokenizer
+            - :param: `exclude_special_tokens` (bool): exclude CLS and SEP from matching after encoding.
         """
 
         assert (
             lang is not None or model_type is not None
         ), "Either lang or model_type should be specified"
 
+        if exclude_special_tokens and rescale_with_baseline:
+            raise ValueError("Rescaling is unsupported when excluding CLS and SEP")
         if rescale_with_baseline:
             assert (
                 lang is not None
@@ -93,6 +97,7 @@ class BERTScorer:
             self._num_layers = num_layers
 
         # Building model and tokenizer
+        self._exclude_special_tokens = exclude_special_tokens
         self._use_fast_tokenizer = use_fast_tokenizer
         self._tokenizer = get_tokenizer(self.model_type, self._use_fast_tokenizer)
         self._model = get_model(self.model_type, self.num_layers, self.all_layers)
@@ -167,6 +172,7 @@ class BERTScorer:
             self.rescale_with_baseline,
             self.use_custom_baseline,
             self.use_fast_tokenizer,
+            self._exclude_special_tokens,
         )
 
     def compute_idf(self, sents):
@@ -226,6 +232,7 @@ class BERTScorer:
             verbose=verbose,
             device=self.device,
             batch_size=batch_size,
+            exclude_special_tokens=self._exclude_special_tokens,
             all_layers=self.all_layers,
         ).cpu()
 

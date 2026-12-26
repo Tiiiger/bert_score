@@ -429,6 +429,7 @@ def get_bert_embedding(
     batch_size=-1,
     device="cuda:0",
     all_layers=False,
+    exclude_special_tokens=False,
 ):
     """
     Compute BERT embedding in batches.
@@ -463,6 +464,12 @@ def get_bert_embedding(
 
     total_embedding = torch.cat(embeddings, dim=0)
 
+    if exclude_special_tokens:
+        # Contextualize the complete input before excluding matching candidates.
+        mask = mask.bool()
+        for token_id in (tokenizer.cls_token_id, tokenizer.sep_token_id):
+            if token_id is not None:
+                mask = mask & padded_sens.ne(token_id)
     return total_embedding, mask, padded_idf
 
 
@@ -474,6 +481,7 @@ def greedy_cos_idf(
     hyp_masks,
     hyp_idf,
     all_layers=False,
+    exclude_special_tokens=False,
 ):
     """
     Compute greedy matching based on cosine similarity.
@@ -522,13 +530,25 @@ def greedy_cos_idf(
         masks = masks.expand(batch_size, -1, -1).contiguous().view_as(sim)
 
     masks = masks.float().to(sim.device)
-    sim = sim * masks
+    if exclude_special_tokens:
+        # Zero padding must not win over negative token similarities.
+        sim = sim.masked_fill(~masks.bool(), float("-inf"))
+    else:
+        sim = sim * masks
 
     word_precision = sim.max(dim=2)[0]
     word_recall = sim.max(dim=1)[0]
 
-    hyp_idf.div_(hyp_idf.sum(dim=1, keepdim=True))
-    ref_idf.div_(ref_idf.sum(dim=1, keepdim=True))
+    if exclude_special_tokens:
+        word_precision.masked_fill_(word_precision.isneginf(), 0)
+        word_recall.masked_fill_(word_recall.isneginf(), 0)
+        hyp_total = hyp_idf.sum(dim=1, keepdim=True)
+        ref_total = ref_idf.sum(dim=1, keepdim=True)
+        hyp_idf = hyp_idf / hyp_total.masked_fill(hyp_total == 0, 1)
+        ref_idf = ref_idf / ref_total.masked_fill(ref_total == 0, 1)
+    else:
+        hyp_idf.div_(hyp_idf.sum(dim=1, keepdim=True))
+        ref_idf.div_(ref_idf.sum(dim=1, keepdim=True))
     precision_scale = hyp_idf.to(word_precision.device)
     recall_scale = ref_idf.to(word_recall.device)
     if all_layers:
@@ -547,6 +567,16 @@ def greedy_cos_idf(
 
     hyp_zero_mask = hyp_masks.sum(dim=1).eq(2)
     ref_zero_mask = ref_masks.sum(dim=1).eq(2)
+
+    if exclude_special_tokens:
+        hyp_zero_mask = ~hyp_masks.any(dim=1)
+        ref_zero_mask = ~ref_masks.any(dim=1)
+        empty = (hyp_total == 0).flatten() | (ref_total == 0).flatten()
+        if all_layers:
+            empty = empty.repeat(L)
+        P = P.masked_fill(empty | P.isnan(), 0)
+        R = R.masked_fill(empty | R.isnan(), 0)
+        F = F.masked_fill(empty | ~F.isfinite(), 0)
 
     if all_layers:
         P = P.view(L, B)
@@ -584,6 +614,7 @@ def bert_cos_score_idf(
     batch_size=64,
     device="cuda:0",
     all_layers=False,
+    exclude_special_tokens=False,
 ):
     """
     Compute BERTScore.
@@ -614,12 +645,16 @@ def bert_cos_score_idf(
     for batch_start in iter_range:
         sen_batch = sentences[batch_start : batch_start + batch_size]
         embs, masks, padded_idf = get_bert_embedding(
-            sen_batch, model, tokenizer, idf_dict, device=device, all_layers=all_layers
+            sen_batch, model, tokenizer, idf_dict, device=device, all_layers=all_layers,
+            exclude_special_tokens=exclude_special_tokens,
         )
         embs = embs.cpu()
         masks = masks.cpu()
         padded_idf = padded_idf.cpu()
         for i, sen in enumerate(sen_batch):
+            if exclude_special_tokens:
+                stats_dict[sen] = (embs[i, masks[i]], padded_idf[i, masks[i]])
+                continue
             sequence_len = masks[i].sum().item()
             emb = embs[i, :sequence_len]
             idf = padded_idf[i, :sequence_len]
@@ -641,6 +676,10 @@ def bert_cos_score_idf(
             return base < lens.unsqueeze(1)
 
         pad_mask = length_to_mask(lens).to(device)
+        if exclude_special_tokens and emb_pad.size(1) == 0:
+            emb_pad = emb_pad.new_ones((len(emb), 1, *emb_pad.shape[2:]))
+            pad_mask = pad_mask.new_zeros((len(emb), 1))
+            idf_pad = idf_pad.new_zeros((len(emb), 1))
         return emb_pad, pad_mask, idf_pad
 
     device = next(model.parameters()).device
@@ -656,7 +695,7 @@ def bert_cos_score_idf(
             ref_stats = pad_batch_stats(batch_refs, stats_dict, device)
             hyp_stats = pad_batch_stats(batch_hyps, stats_dict, device)
 
-            P, R, F1 = greedy_cos_idf(*ref_stats, *hyp_stats, all_layers)
+            P, R, F1 = greedy_cos_idf(*ref_stats, *hyp_stats, all_layers, exclude_special_tokens)
             preds.append(torch.stack((P, R, F1), dim=-1).cpu())
     preds = torch.cat(preds, dim=1 if all_layers else 0)
     return preds
@@ -669,6 +708,7 @@ def get_hash(
     rescale_with_baseline,
     use_custom_baseline,
     use_fast_tokenizer,
+    exclude_special_tokens=False,
 ):
     msg = "{}_L{}{}_version={}(hug_trans={})".format(
         model, num_layers, "_idf" if idf else "_no-idf", __version__, trans_version
@@ -680,6 +720,8 @@ def get_hash(
             msg += "-rescaled"
     if use_fast_tokenizer:
         msg += "_fast-tokenizer"
+    if exclude_special_tokens:
+        msg += "_no_cls_sep"
     return msg
 
 
