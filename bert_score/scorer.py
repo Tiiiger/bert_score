@@ -193,6 +193,9 @@ class BERTScorer:
                       the *best* score among all references.
         """
 
+        if len(cands) != len(refs):
+            raise AssertionError("Different number of candidates and references")
+
         ref_group_boundaries = None
         if not isinstance(refs[0], str):
             ref_group_boundaries = []
